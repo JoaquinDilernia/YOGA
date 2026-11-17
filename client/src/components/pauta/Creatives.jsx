@@ -79,7 +79,8 @@ export function AdsetSelect({ adsets, value, onChange }) {
 
 const sizeLabel = (bytes) => (bytes >= MB ? `${(bytes / MB).toFixed(1)} MB` : `${Math.round(bytes / 1024)} KB`);
 
-export default function Creatives({ token, store, shop, adsets, connected, onError }) {
+// Las piezas no se publican a mano: el agente decide en qué conjunto o campaña va cada una y lo deja para aprobar
+export default function Creatives({ token, store, shop, connected, agentReady, running, onPlace, onGoToPending, onError }) {
   const api = useMemo(() => creativesApi(token, store), [token, store]);
   const [creatives, setCreatives] = useState(null);
   const [editing, setEditing] = useState(null); // null | 'new' | creative
@@ -110,6 +111,14 @@ export default function Creatives({ token, store, shop, adsets, connected, onErr
   }, [publishing, load]);
 
   const replace = (c) => setCreatives((list) => list.map((x) => (x.id === c.id ? c : x)));
+  const ready = (creatives ?? []).filter((c) => c.status === 'unused' && c.feed).length;
+  const placeNow = () => agentReady && onPlace();
+  // Pieza que recién recibe su archivo de feed: ya se puede publicar, el agente arranca a ubicarla
+  const changed = (c) => {
+    const before = creatives?.find((x) => x.id === c.id);
+    replace(c);
+    if (c.status === 'unused' && c.feed && !before?.feed) placeNow();
+  };
 
   return (
     <section>
@@ -122,10 +131,33 @@ export default function Creatives({ token, store, shop, adsets, connected, onErr
         )}
       </div>
       <p className="muted section-hint">
-        Subí la foto o el video con su texto. Queda lista para publicarla en un conjunto, y el agente la tiene en
-        cuenta para sus recomendaciones.
+        Subí la foto o el video con su texto. El agente decide en qué conjunto o campaña va cada pieza (o arma una
+        nueva) y te lo deja en Para aprobar.
       </p>
       {error && <div className="alert">{error}</div>}
+      {ready > 0 && (running || agentReady || !connected) && (
+        <div className="notice">
+          {running ? (
+            <>
+              El agente está decidiendo dónde va cada pieza. Lo que proponga aparece en{' '}
+              <button className="link" onClick={onGoToPending}>
+                Para aprobar
+              </button>
+              .
+            </>
+          ) : agentReady ? (
+            <>
+              {ready === 1 ? 'Hay 1 pieza sin publicar.' : `Hay ${ready} piezas sin publicar.`} El agente decide dónde
+              va cada una.{' '}
+              <button className="link" onClick={placeNow}>
+                Ubicar ahora
+              </button>
+            </>
+          ) : (
+            !connected && 'Cuando conectemos la cuenta de Meta, el agente va a ubicar las piezas en la pauta.'
+          )}
+        </div>
+      )}
 
       {editing === 'new' && (
         <CreativeForm
@@ -162,9 +194,7 @@ export default function Creatives({ token, store, shop, adsets, connected, onErr
                 key={c.id}
                 c={c}
                 api={api}
-                adsets={adsets}
-                connected={connected}
-                onChange={replace}
+                onChange={changed}
                 onRemoved={() => setCreatives((list) => list.filter((x) => x.id !== c.id))}
                 onEdit={() => setEditing(c)}
                 onError={fail}
@@ -263,9 +293,7 @@ function CreativeForm({ initial, links, onSave, onCancel }) {
   );
 }
 
-function CreativeCard({ c, api, adsets, connected, onChange, onRemoved, onEdit, onError }) {
-  const [publishing, setPublishing] = useState(false);
-  const [adsetId, setAdsetId] = useState('');
+function CreativeCard({ c, api, onChange, onRemoved, onEdit, onError }) {
   const [busy, setBusy] = useState(false);
   const editable = c.status === 'unused';
 
@@ -279,13 +307,6 @@ function CreativeCard({ c, api, adsets, connected, onChange, onRemoved, onEdit, 
       setBusy(false);
     }
   };
-
-  const publish = () =>
-    run(async () => {
-      const adset = adsets.find((a) => a.id === adsetId);
-      onChange((await api.publish(c.id, { adset_id: adsetId, adset_name: adset?.name ?? '' })).creative);
-      setPublishing(false);
-    });
 
   return (
     <div className={`card pad creative ${c.status}`}>
@@ -330,62 +351,29 @@ function CreativeCard({ c, api, adsets, connected, onChange, onRemoved, onEdit, 
       )}
       {c.publish_error && c.status === 'unused' && <div className="alert">No se pudo publicar: {c.publish_error}</div>}
 
-      {publishing ? (
-        <div className="publish-row">
-          <AdsetSelect adsets={adsets} value={adsetId} onChange={setAdsetId} />
-          <div className="decision-actions">
-            <button className="btn ghost" onClick={() => setPublishing(false)} disabled={busy}>
-              Cancelar
-            </button>
-            <button className="btn primary" onClick={publish} disabled={busy || !adsetId}>
-              {busy ? 'Publicando…' : 'Publicar ahora'}
-            </button>
-          </div>
-          <small className="muted">El anuncio nace activo dentro del conjunto: si el conjunto está pausado, no gasta.</small>
-        </div>
-      ) : (
-        <div className="decision-actions">
-          {editable && (
-            <button
-              className="btn ghost"
-              disabled={busy}
-              onClick={() => {
-                if (confirm(`¿Borrar la pieza "${c.name}" y sus archivos?`)) run(async () => (await api.remove(c.id), onRemoved()));
-              }}
-            >
-              Borrar
-            </button>
-          )}
-          {c.status === 'used' && (
-            <button className="btn ghost" disabled={busy} onClick={() => run(async () => (await api.update(c.id, { status: 'archived' }), onRemoved()))}>
-              Archivar
-            </button>
-          )}
-          {editable && (
-            <button className="btn ghost" disabled={busy} onClick={onEdit}>
-              Editar
-            </button>
-          )}
-          {editable && (
-            <button
-              className="btn primary"
-              disabled={busy || !c.feed || !connected || adsets.length === 0}
-              title={
-                !connected
-                  ? 'Se habilita cuando conectemos la cuenta de Meta'
-                  : !c.feed
-                    ? 'Falta subir el archivo de feed'
-                    : adsets.length === 0
-                      ? 'La cuenta no tiene conjuntos todavía'
-                      : ''
-              }
-              onClick={() => setPublishing(true)}
-            >
-              Publicar
-            </button>
-          )}
-        </div>
-      )}
+      <div className="decision-actions">
+        {editable && (
+          <button
+            className="btn ghost"
+            disabled={busy}
+            onClick={() => {
+              if (confirm(`¿Borrar la pieza "${c.name}" y sus archivos?`)) run(async () => (await api.remove(c.id), onRemoved()));
+            }}
+          >
+            Borrar
+          </button>
+        )}
+        {c.status === 'used' && (
+          <button className="btn ghost" disabled={busy} onClick={() => run(async () => (await api.update(c.id, { status: 'archived' }), onRemoved()))}>
+            Archivar
+          </button>
+        )}
+        {editable && (
+          <button className="btn ghost" disabled={busy} onClick={onEdit}>
+            Editar
+          </button>
+        )}
+      </div>
     </div>
   );
 }

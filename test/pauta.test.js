@@ -274,7 +274,7 @@ describe('corrida del agente', () => {
 });
 
 describe('estructura TechDi', () => {
-  it('propone campaña, conjuntos y anuncios juntos; al aprobar crea todo con el prefijo y la campaña pausada', async () => {
+  it('propone campaña, conjuntos y anuncios juntos; al aprobar crea todo con el prefijo y la lanza al final', async () => {
     const targeting = { geo_locations: { countries: ['AR'] }, targeting_automation: { advantage_audience: 1 } };
     const script = [
       {
@@ -298,7 +298,7 @@ describe('estructura TechDi', () => {
     const byOp = (op) => calls.filter((c) => c.op === op).map((c) => c.args[0]);
     expect(byOp('createCampaign')[0]).toMatchObject({ name: 'TechDi_VENTAS_GIFT', status: 'PAUSED', daily_budget: 1500000 });
     expect(byOp('createAdset')[0]).toMatchObject({
-      name: 'TechDi_GIFT_ABIERTO', status: 'ACTIVE', campaign_id: 'createCampaign-1',
+      name: 'TechDi_GIFT_ABIERTO', status: 'PAUSED', campaign_id: 'createCampaign-1',
       promoted_object: { pixel_id: '999', custom_event_type: 'PURCHASE' },
     });
     // El anuncio usa una copia del creativo con UTMs (sin image_url, que Meta no acepta junto al hash)
@@ -307,6 +307,19 @@ describe('estructura TechDi', () => {
     expect(copy.object_story_spec.video_data).toEqual({ video_id: 'v1', image_hash: 'h1', message: 'Hola' });
     expect(byOp('createAd')[0]).toMatchObject({ adsetId: 'createAdset-1', creativeId: 'createCreative-1', status: 'ACTIVE' });
     expect(byOp('createAd')[0].name).toMatch(/^TECHDIGIFTABIERTO_ELMEJORCUMPLE_\d{8}$/);
+    // Orden: el conjunto se prende después de sus anuncios; la campaña, lo último
+    const ops = calls.map((c) => c.op);
+    expect(calls.filter((c) => c.op === 'setStatus').map((c) => c.args)).toEqual([['createAdset-1', 'ACTIVE'], ['createCampaign-1', 'ACTIVE']]);
+    expect(ops.lastIndexOf('createAd')).toBeLessThan(ops.indexOf('setStatus'));
+    expect(done.result).toMatchObject({ campaign_id: 'createCampaign-1', status: 'ACTIVE' });
+  });
+
+  it('un conjunto sin anuncios no se acepta en una campaña nueva', async () => {
+    const { pauta, calls } = await setup();
+    const { createExecutor } = await import('../src/pauta/agent.js');
+    const execute = createExecutor({ meta: fakeMeta('1', calls), repo: pauta.repo, store: 'perritos', settings: { meta_pixel_id: '999' } });
+    await expect(execute('propose_campaign', { name: 'X', daily_budget_ars: 1000, adsets: [{ name: 'X_1', targeting: {} }] })).rejects.toThrow(/al menos un anuncio/);
+    expect(calls).toHaveLength(0);
   });
 
   it('el prefijo no se duplica', async () => {
@@ -413,18 +426,93 @@ describe('piezas', () => {
     expect((await as('marcos').del(`${base}/${id}`)).status).toBe(204);
   });
 
-  it('el agente ve las piezas sin usar y puede proponer publicarlas', async () => {
-    const script = [
-      { stop_reason: 'tool_use', content: [toolUse('t1', 'create_ad', { creative_id: 'x', adset_id: '77', title: 'Publicar reel', reason: 'Fecha floja', expected_impact: 'Ventas' })] },
-      { stop_reason: 'end_turn', content: [{ type: 'text', text: 'ok' }] },
-    ];
+  it('el agente ve las piezas sin usar y decide dónde publicarlas', async () => {
+    const script = [];
     const { as, pauta, anthropic } = await setup({ script });
     await as('marcos').put('/api/pauta/perritos/settings', { meta_ad_account_id: '123' });
-    await as('marcos').post(base, newCreative);
+    const id = (await as('marcos').post(base, newCreative)).body.creative.id;
+    script.push(
+      {
+        stop_reason: 'tool_use',
+        content: [
+          toolUse('t1', 'create_ad', { creative_id: id, adset_id: '77', title: 'Publicar reel', reason: 'Fecha floja', expected_impact: 'Ventas' }),
+          toolUse('t2', 'create_ad', { creative_id: 'inventada', adset_id: '77', title: 'x', reason: 'x', expected_impact: 'x' }),
+        ],
+      },
+      { stop_reason: 'end_turn', content: [{ type: 'text', text: 'ok' }] },
+    );
     await (await pauta.startRun('perritos', 'manual', 'Marcos')).done;
     expect(anthropic.received[0].messages[0].content).toMatch(/## unusedCreatives\n\[\{"id":"[^"]+","name":"Reel sábado"/);
+    expect(anthropic.received[0].system).toContain('Dónde va cada pieza');
+    // Una pieza que no existe vuelve como error al agente y no queda para aprobar
+    expect(JSON.stringify(anthropic.received[1].messages.at(-1).content)).toContain('no están en unusedCreatives');
+    const pending = (await as('marcos').get('/api/pauta/perritos/overview')).body.pending;
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({ tool: 'create_ad', status: 'pending', input: { creative_names: { [id]: 'Reel sábado' } } });
+
+    // En la próxima corrida el agente sabe que esa pieza ya está propuesta
+    const { buildContext } = await import('../src/pauta/agent.js');
+    const ctx = await buildContext({ meta: null, repo: pauta.repo, store: 'perritos', settings: {}, shop: {} });
+    expect(ctx).toContain(`"creativeIds":["${id}"]`);
+  });
+
+  async function readyPiece(as, name) {
+    const id = (await as('marcos').post(base, { ...newCreative, name })).body.creative.id;
+    await as('marcos').upload(`${base}/${id}/media/feed`, PNG, 'image/png');
+    return id;
+  }
+  const why = { title: 't', reason: 'r', expected_impact: 'e' };
+  const targeting = { geo_locations: { countries: ['AR'] } };
+
+  it('una campaña nueva con piezas del panel se arma pausada y se lanza al final', async () => {
+    const script = [];
+    const { as, pauta, calls } = await setup({ script });
+    await as('marcos').put('/api/pauta/perritos/settings', { meta_ad_account_id: '123', meta_page_id: '900', meta_pixel_id: '999' });
+    const a = await readyPiece(as, 'Gift 1');
+    const b = await readyPiece(as, 'Gift 2');
+    script.push(
+      { stop_reason: 'tool_use', content: [toolUse('t1', 'propose_campaign', { name: 'VENTAS_GIFT', daily_budget_ars: 5000, adsets: [{ name: 'GIFT_ABIERTO', targeting, creative_ids: [a, b] }], ...why })] },
+      { stop_reason: 'end_turn', content: [{ type: 'text', text: 'ok' }] },
+    );
+    await (await pauta.startRun('perritos', 'manual', 'Marcos')).done;
     const [d] = (await as('marcos').get('/api/pauta/perritos/overview')).body.pending;
-    expect(d).toMatchObject({ tool: 'create_ad', status: 'pending' });
+    const done = (await as('marcos').post(`/api/pauta/perritos/decisions/${d.id}/approve`)).body.decision;
+    expect(done.status).toBe('executed');
+    expect(calls.filter((c) => c.op === 'createAd').map((c) => c.args[0].adsetId)).toEqual(['createAdset-1', 'createAdset-1']);
+    expect(calls.filter((c) => c.op === 'setStatus').map((c) => c.args)).toEqual([['createAdset-1', 'ACTIVE'], ['createCampaign-1', 'ACTIVE']]);
+    const used = (await as('marcos').get(base)).body.creatives;
+    expect(used.every((c) => c.status === 'used')).toBe(true);
+  });
+
+  it('si una pieza ya no está libre, la campaña no toca Meta', async () => {
+    const { as, pauta, calls } = await setup();
+    await as('marcos').put('/api/pauta/perritos/settings', { meta_ad_account_id: '123', meta_page_id: '900', meta_pixel_id: '999' });
+    const a = await readyPiece(as, 'Libre');
+    const d = await pauta.repo.addDecision('perritos', {
+      tool: 'propose_campaign', status: 'pending', title: 't',
+      input: { name: 'X', daily_budget_ars: 1000, adsets: [{ name: 'X_1', targeting, creative_ids: [a, '00000000-0000-0000-0000-000000000000'] }] },
+    });
+    const res = (await as('marcos').post(`/api/pauta/perritos/decisions/${d.id}/approve`)).body.decision;
+    expect(res).toMatchObject({ status: 'failed' });
+    expect(res.error).toMatch(/ya se publicó/);
+    expect(calls.filter((c) => c.op === 'createCampaign')).toHaveLength(0);
+  });
+
+  it('un conjunto nuevo con pieza arranca activo; sin pieza, pausado', async () => {
+    const { as, pauta, calls } = await setup();
+    await as('marcos').put('/api/pauta/perritos/settings', { meta_ad_account_id: '123', meta_page_id: '900', meta_pixel_id: '999' });
+    const a = await readyPiece(as, 'Conjunto');
+    const approve = async (input) => {
+      const d = await pauta.repo.addDecision('perritos', { tool: 'propose_adset', status: 'pending', title: 't', input });
+      return (await as('marcos').post(`/api/pauta/perritos/decisions/${d.id}/approve`)).body.decision;
+    };
+    const conPieza = await approve({ campaign_id: '10', name: 'PERROS', targeting, creative_id: a });
+    expect(conPieza.result).toMatchObject({ status: 'ACTIVE', ad_id: 'createAd-1', name: 'TechDi_PERROS' });
+    expect(calls.filter((c) => c.op === 'setStatus').map((c) => c.args)).toEqual([['createAdset-1', 'ACTIVE']]);
+    calls.length = 0;
+    const sinPieza = await approve({ campaign_id: '10', name: 'VACIO', targeting });
+    expect(sinPieza.result).toMatchObject({ status: 'PAUSED' });
+    expect(calls.filter((c) => c.op === 'setStatus')).toHaveLength(0);
   });
 });
 

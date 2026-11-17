@@ -266,8 +266,11 @@ export default function PautaView({ token, store, onError }) {
         token={token}
         store={store}
         shop={shop}
-        adsets={snapshot?.adsets ?? []}
         connected={connected}
+        agentReady={configured.agent && connected}
+        running={running}
+        onPlace={() => !running && busy !== 'run' && act('run', api.startRun)}
+        onGoToPending={() => document.getElementById('para-aprobar')?.scrollIntoView({ behavior: 'smooth' })}
         onError={onError}
       />
 
@@ -383,13 +386,32 @@ function DecisionDetail({ d }) {
       </p>
     );
   }
+  const piece = (id) => i.creative_names?.[id] || 'pieza';
   if (d.tool === 'propose_campaign')
     return (
+      <div className="detail">
+        <p>
+          {i.name} · {money(i.daily_budget_ars)} por día · arranca activa
+        </p>
+        <ul>
+          {(i.adsets ?? []).map((a) => (
+            <li key={a.name}>
+              {a.name}:{' '}
+              {[
+                ...(a.creative_ids ?? []).map((id) => `“${piece(id)}”`),
+                ...(a.copy_creatives ?? []).map((c) => `copia de ${c.label || c.creative_id}`),
+              ].join(', ') || 'sin anuncios'}
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  if (d.tool === 'propose_adset')
+    return (
       <p className="detail">
-        {i.name} · {money(i.daily_budget_ars)} por día (nace pausada)
+        {i.name} {i.creative_id ? <>con “{piece(i.creative_id)}” (arranca activo)</> : '(nace pausado)'}
       </p>
     );
-  if (d.tool === 'propose_adset') return <p className="detail">{i.name} (nace pausado)</p>;
   if (d.tool === 'promote_ig_post') {
     return (
       <p className="detail">
@@ -421,7 +443,7 @@ function DecisionDetail({ d }) {
   if (d.tool === 'create_ad')
     return (
       <p className="detail">
-        Pieza {i.creative_name || i.creative_id} → {i.adset_name || i.adset_id}
+        “{i.creative_names?.[i.creative_id] || i.creative_name || i.creative_id}” → {i.adset_name || i.adset_id}
       </p>
     );
   if (d.tool === 'reuse_ad')
@@ -433,7 +455,14 @@ function DecisionDetail({ d }) {
   return null;
 }
 
+// Campaña nueva o conjunto con pieza: aprobar los crea y arrancan a gastar
+const launches = (d) => d.tool === 'propose_campaign' || (d.tool === 'propose_adset' && d.input?.creative_id);
+
 function Decision({ d, busy, connected, onApprove, onReject }) {
+  const approve = () => {
+    const message = launches(d) ? 'Se crea en Meta y arranca ACTIVA: empieza a gastar hoy.' : 'Se aplica en Meta ahora.';
+    if (confirm(`¿Aprobar “${d.title || TOOL_LABELS[d.tool]}”?\n\n${message}`)) onApprove();
+  };
   return (
     <div className="card pad decision">
       <div className="decision-head">
@@ -451,7 +480,7 @@ function Decision({ d, busy, connected, onApprove, onReject }) {
         <button className="btn ghost" disabled={!!busy} onClick={onReject}>
           Rechazar
         </button>
-        <button className="btn primary" disabled={!!busy || !connected} onClick={onApprove}>
+        <button className="btn primary" disabled={!!busy || !connected} onClick={approve}>
           {busy === `ok-${d.id}` ? 'Aplicando…' : 'Aprobar'}
         </button>
       </div>

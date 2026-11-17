@@ -364,6 +364,8 @@ tr.inactive td strong { text-decoration: line-through; }
 .decision, .question { display: flex; flex-direction: column; gap: 4px; margin-bottom: var(--sp-3); }
 .decision-head { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-2); }
 .detail { font-size: var(--fs-s); color: var(--c-text); }
+.detail p { margin: 0; }
+.detail ul { margin: 4px 0 0; padding-left: 18px; }
 .decision-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: var(--sp-2); }
 .quick { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
 .answer { display: flex; gap: 6px; margin-top: var(--sp-2); }

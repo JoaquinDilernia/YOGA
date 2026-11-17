@@ -107,27 +107,47 @@ export function createExecutor({ meta, repo, store, settings, media }) {
     return { ad_id: ad.id, name };
   }
 
-  // Campaña de ventas con sus conjuntos y anuncios de una vez. La campaña nace PAUSADA y es la única llave:
-  // conjuntos y anuncios quedan activos adentro y arrancan cuando el equipo la prende.
+  // Las piezas del panel tienen que estar libres y con archivo de feed antes de tocar Meta
+  async function assertUnused(ids) {
+    if (!ids.length) return;
+    const unused = new Map((await repo.listCreatives(store, { status: 'unused' })).map((c) => [c.id, c]));
+    if (ids.some((id) => !unused.has(id))) throw conflict('Alguna de las piezas ya se publicó o se archivó. Pedile al agente que lo vuelva a armar.');
+    const noFeed = ids.map((id) => unused.get(id)).filter((c) => !c.feed);
+    if (noFeed.length) throw new Error(`Falta el archivo de feed en: ${noFeed.map((c) => c.name).join(', ')}.`);
+  }
+
+  // Campaña de ventas con sus conjuntos y anuncios de una vez. Se arma PAUSADA y se prende al final:
+  // si algo falla en el medio no gasta; si sale todo bien, aprobar = lanzar.
   async function createCampaign(input) {
-    if (input.adsets?.length) need('meta_pixel_id', 'el píxel');
+    const adsets = input.adsets ?? [];
+    if (!adsets.length) throw new Error('La campaña necesita al menos un conjunto con anuncios.');
+    if (adsets.some((a) => !a.creative_ids?.length && !a.copy_creatives?.length)) throw new Error('Cada conjunto de la campaña necesita al menos un anuncio (pieza del panel o creativo a copiar).');
+    const pieceIds = adsets.flatMap((a) => a.creative_ids ?? []);
+    if (new Set(pieceIds).size !== pieceIds.length) throw new Error('La misma pieza no puede ir en dos conjuntos a la vez.');
+    need('meta_pixel_id', 'el píxel');
+    if (pieceIds.length) need('meta_page_id', 'la página de Facebook');
+    await assertUnused(pieceIds);
+
     const campaign = await meta.createCampaign({
       name: agencyName(input.name), objective: 'OUTCOME_SALES', status: 'PAUSED', special_ad_categories: [],
       daily_budget: Math.round(input.daily_budget_ars * 100), bid_strategy: 'LOWEST_COST_WITHOUT_CAP',
     });
     const created = [];
     try {
-      for (const a of input.adsets ?? []) {
+      for (const a of adsets) {
         const name = agencyName(a.name);
-        const row = { adset_id: await createAdset({ campaignId: campaign.id, name, targeting: a.targeting, status: 'ACTIVE' }), name, ads: [] };
+        const row = { adset_id: await createAdset({ campaignId: campaign.id, name, targeting: a.targeting, status: 'PAUSED' }), name, ads: [] };
         created.push(row);
+        for (const id of a.creative_ids ?? []) row.ads.push(await publishCreative({ creative_id: id, adset_id: row.adset_id, adset_name: name }));
         for (const c of a.copy_creatives ?? []) row.ads.push(await copyAd({ creativeId: c.creative_id, adsetId: row.adset_id, adsetName: name, label: c.label }));
+        await meta.setStatus(row.adset_id, 'ACTIVE');
       }
     } catch (err) {
       const done = created.map((r) => `${r.name} (${r.ads.length} anuncios)`).join(', ') || 'sin conjuntos';
-      throw new Error(`${err.message} — La campaña ${campaign.id} quedó creada y pausada, ${done}.`);
+      throw new Error(`${err.message} — La campaña ${campaign.id} quedó creada pero PAUSADA en Meta, ${done}.`);
     }
-    return { campaign_id: campaign.id, adsets: created };
+    await meta.setStatus(campaign.id, 'ACTIVE');
+    return { campaign_id: campaign.id, status: 'ACTIVE', adsets: created };
   }
 
   return async function execute(tool, input, ctx = {}) {
@@ -145,8 +165,17 @@ export function createExecutor({ meta, repo, store, settings, media }) {
         return createCampaign(input);
       case 'propose_adset': {
         const name = agencyName(input.name);
+        if (input.creative_id) {
+          need('meta_pixel_id', 'el píxel');
+          need('meta_page_id', 'la página de Facebook');
+          await assertUnused([input.creative_id]);
+        }
         const adsetId = await createAdset({ campaignId: input.campaign_id, name, targeting: input.targeting, dailyBudgetArs: input.daily_budget_ars, status: 'PAUSED' });
-        return { adset_id: adsetId, name };
+        if (!input.creative_id) return { adset_id: adsetId, name, status: 'PAUSED' };
+        const ad = await publishCreative({ creative_id: input.creative_id, adset_id: adsetId, adset_name: name });
+        // Con anuncio adentro, aprobar = lanzar
+        await meta.setStatus(adsetId, 'ACTIVE');
+        return { adset_id: adsetId, name, status: 'ACTIVE', ad_id: ad.ad_id, ad_name: ad.name };
       }
       case 'reuse_ad':
         return copyAd({
@@ -196,6 +225,14 @@ export function createDispatcher({ meta, repo, store, execute }) {
         await repo.addDecision(store, { ...base, status: 'executed', result, decidedBy: 'Agente' });
         return { ok: true, executed: true, ...result };
       }
+      const ids = creativeIdsOf({ input });
+      if (ids) {
+        // El panel muestra qué pieza va y dónde sin buscarla: se guarda el nombre junto al id
+        const names = Object.fromEntries((await repo.listCreatives(store, { status: 'unused' })).map((c) => [c.id, c.name]));
+        const unknown = ids.filter((id) => !names[id]);
+        if (unknown.length) return { error: `Estas piezas no están en unusedCreatives (ya se usaron o no existen): ${unknown.join(', ')}` };
+        base.input = { ...input, creative_names: Object.fromEntries(ids.map((id) => [id, names[id]])) };
+      }
       const d = await repo.addDecision(store, { ...base, status: 'pending' });
       return { queued: true, decision_id: d.id, note: 'Quedó pendiente de aprobación en el panel.' };
     } catch (err) {
@@ -218,7 +255,14 @@ async function igPostsForContext({ meta, repo, store, settings }) {
   }
 }
 
-// Piezas subidas al panel que todavía no se publicaron: el agente puede proponer publicarlas con create_ad
+// Piezas del panel que una recomendación ya ubica (para no proponerlas dos veces)
+export const creativeIdsOf = (d) => {
+  const i = d.input ?? {};
+  const ids = [i.creative_id, ...(i.adsets ?? []).flatMap((a) => a.creative_ids ?? [])].filter(Boolean);
+  return ids.length ? ids : undefined;
+};
+
+// Piezas subidas al panel que todavía no se publicaron: el agente decide dónde va cada una
 async function unusedCreativesForContext({ repo, store }) {
   const creatives = await repo.listCreatives(store, { status: 'unused' });
   return creatives.map((c) => ({
@@ -263,7 +307,7 @@ export async function buildContext({ meta, repo, store, settings, shop }) {
     unusedCreatives,
     openCreativeRequests: requests.map((r) => ({ concept: r.concept, created_at: r.created_at })),
     activeLearnings: learnings.map((l) => ({ id: l.id, text: l.text, evidence: l.evidence })),
-    pendingRecommendations: pending.map((d) => ({ id: d.id, tool: d.tool, title: d.title, created_at: d.created_at })),
+    pendingRecommendations: pending.map((d) => ({ id: d.id, tool: d.tool, title: d.title, created_at: d.created_at, creativeIds: creativeIdsOf(d) })),
     recentDecisions: recent.filter((d) => d.status !== 'pending').map((d) => ({ id: d.id, tool: d.tool, title: d.title, status: d.status, outcome: d.outcome, created_at: d.created_at })),
     decisionsToEvaluate: toEvaluate,
     openQuestions: openQuestions.map((q) => ({ id: q.id, question: q.question, created_at: q.created_at })),

@@ -44,7 +44,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'propose_campaign',
-    description: 'Proponer una campaña nueva de ventas web (objetivo Ventas, optimiza compras del píxel, presupuesto a nivel campaña) con sus conjuntos y anuncios, todo en una sola aprobación. La campaña se crea PAUSADA y es la única llave: los conjuntos y anuncios quedan listos adentro y arrancan cuando el equipo la prende. Los anuncios se arman copiando creativos que ya están en la cuenta (creativeId de ads[]), con UTMs. El nombre lleva el prefijo TechDi_ (se agrega solo). Usalo solo si no hay una campaña TechDi_ que sirva para ese producto.',
+    description: 'Proponer una campaña nueva de ventas web (objetivo Ventas, optimiza compras del píxel, presupuesto a nivel campaña CBO) con sus conjuntos y anuncios, todo en una sola aprobación. Los anuncios salen de piezas del panel (creative_ids de unusedCreatives) y/o de copiar creativos que ya están en la cuenta (copy_creatives, creativeId de ads[]), con UTMs. Se arma pausada y al final se prende: al aprobarla ARRANCA ACTIVA (aprobar = lanzar); si algo falla en el medio, queda pausada y no gasta. El presupuesto diario tiene que entrar en el tope mensual junto con lo que ya se gasta. El nombre lleva el prefijo TechDi_ (se agrega solo). Usala cuando no hay una campaña TechDi_ que sirva para ese producto o hace falta presupuesto aparte (otro producto, una sede o un test que no tiene que competir con lo que anda). Buscá los intereses con search_interest antes.',
     input_schema: {
       type: 'object',
       properties: {
@@ -52,15 +52,18 @@ export const TOOL_DEFINITIONS = [
         daily_budget_ars: n('Presupuesto diario de la campaña en pesos'),
         adsets: {
           type: 'array',
-          description: 'Conjuntos de la campaña (pocos y amplios: 1 a 3)',
+          minItems: 1,
+          maxItems: 3,
+          description: 'Conjuntos de la campaña (pocos y amplios: 1 a 3). Cada uno con al menos un anuncio: una campaña sin anuncios no sirve.',
           items: {
             type: 'object',
             properties: {
               name: s('Nombre del conjunto sin el prefijo (ej. GIFT_ABIERTO)'),
               targeting: { type: 'object', description: 'Targeting de Graph API (igual que en propose_adset)' },
+              creative_ids: { type: 'array', items: { type: 'string' }, description: 'ids de piezas del panel (unusedCreatives con ready=true) para este conjunto. Una pieza va en un solo conjunto.' },
               copy_creatives: {
                 type: 'array',
-                description: 'Creativos existentes a copiar como anuncios del conjunto',
+                description: 'Creativos existentes en la cuenta a copiar como anuncios del conjunto',
                 items: { type: 'object', properties: { creative_id: s('creativeId de ads[]'), label: s('Nombre corto de la pieza (ej. ELMEJORCUMPLE)') }, required: ['creative_id'] },
               },
             },
@@ -69,12 +72,12 @@ export const TOOL_DEFINITIONS = [
         },
         ...why,
       },
-      required: ['name', 'daily_budget_ars', ...whyReq],
+      required: ['name', 'daily_budget_ars', 'adsets', ...whyReq],
     },
   },
   {
     name: 'propose_adset',
-    description: 'Proponer un conjunto nuevo dentro de una campaña existente (por ejemplo para probar otro público). Buscá antes los intereses reales con search_interest — nunca inventes IDs. El conjunto se crea PAUSADO, optimizando compras del píxel de la tienda; sin presupuesto propio si la campaña es CBO. El nombre lleva el prefijo TechDi_ (se agrega solo).',
+    description: 'Proponer un conjunto nuevo dentro de una campaña existente (para probar otro público o ubicar una pieza que no encaja en los conjuntos actuales). Buscá antes los intereses reales con search_interest — nunca inventes IDs. Optimiza compras del píxel de la tienda; sin presupuesto propio si la campaña es CBO. Con creative_id, al aprobarlo el conjunto arranca ACTIVO con esa pieza como anuncio (aprobar = lanzar); sin pieza se crea PAUSADO. El nombre lleva el prefijo TechDi_ (se agrega solo).',
     input_schema: {
       type: 'object',
       properties: {
@@ -82,6 +85,7 @@ export const TOOL_DEFINITIONS = [
         name: s('Nombre del conjunto, en MAYÚSCULAS con guiones bajos, sin el prefijo (ej. CLASES_AMANTESPERROS)'),
         targeting: { type: 'object', description: 'Targeting de Graph API: geo_locations (ej. ciudad o radio alrededor de la sede), age_min, age_max, genders, flexible_spec con intereses, targeting_automation.advantage_audience (0 o 1)' },
         daily_budget_ars: n('Solo si la campaña NO es CBO: presupuesto diario del conjunto en pesos'),
+        creative_id: s('Opcional: id de una pieza del panel (unusedCreatives con ready=true) que va como anuncio del conjunto'),
         ...why,
       },
       required: ['campaign_id', 'name', 'targeting', ...whyReq],
@@ -102,7 +106,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'create_ad',
-    description: 'Proponer publicar una pieza que el equipo subió al panel (lista unusedCreatives) como anuncio nuevo en un conjunto existente. Usa el archivo, el texto, el título, el link y el botón de la pieza tal cual. El anuncio nace ACTIVO dentro del conjunto (si el conjunto está pausado no gasta). Elegí el conjunto según a qué fecha o público apunta la pieza (mirá sus notes).',
+    description: 'Proponer publicar una pieza que el equipo subió al panel (lista unusedCreatives) como anuncio nuevo en el conjunto existente que mejor le corresponda: lo elegís vos, el equipo no lo marca. Usa el archivo, el texto, el título, el link y el botón de la pieza tal cual. El anuncio nace ACTIVO dentro del conjunto (si el conjunto está pausado no gasta). Elegí el conjunto según a qué producto, fecha o público apunta la pieza (mirá su link y sus notes).',
     input_schema: {
       type: 'object',
       properties: {
