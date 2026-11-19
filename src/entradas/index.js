@@ -59,10 +59,11 @@ export function createEntradas({ db, stores, mailerFor, since, giftValidityDays 
     return one(`UPDATE entradas SET ${set}, updated_at = now() WHERE id = $1 RETURNING *`, [id, ...cols.map((c) => (['classes', 'gifts', 'coupons'].includes(c) ? JSON.stringify(patch[c]) : patch[c]))]);
   };
 
-  const urls = new Map();
-  async function storeUrl(store) {
-    if (!urls.has(store.key)) urls.set(store.key, (await storeInfo(store).catch(() => ({ url: '' }))).url);
-    return urls.get(store.key);
+  // URL y logo de cada tienda (para el mail), una vez por proceso
+  const infos = new Map();
+  async function storeMeta(store) {
+    if (!infos.has(store.key)) infos.set(store.key, await storeInfo(store).catch(() => ({ url: '', logo: '' })));
+    return infos.get(store.key);
   }
 
   // La fila se crea una sola vez por orden (UNIQUE): es lo que impide mandar dos veces
@@ -117,7 +118,7 @@ export function createEntradas({ db, stores, mailerFor, since, giftValidityDays 
         }
 
         if (!row.mail_sent_at || resend) {
-          const msg = renderMail({ name: store.name, url: await storeUrl(store) }, { name: row.name, orderNumber: row.order_number, classes: row.classes, coupons: row.coupons }, { hidePlace });
+          const msg = renderMail({ key: store.key, name: store.name, ...(await storeMeta(store)) }, { name: row.name, orderNumber: row.order_number, classes: row.classes, coupons: row.coupons }, { hidePlace });
           await mailer.send({ to, ...msg });
           row = await update(row.id, { mail_sent_at: now(), email: to });
         }

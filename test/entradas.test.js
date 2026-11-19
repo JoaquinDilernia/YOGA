@@ -85,6 +85,20 @@ describe('el mail', () => {
     expect(sinLugar.html).not.toContain('Lugar');
   });
 
+  it('cada tienda sale con su logo, sus colores y sus redes, y el lugar linkea a Google Maps', () => {
+    const gatitos = renderMail({ key: 'gatitos', name: 'Yoga y Gatitos', url: 'https://yogaygatitos.com.ar', logo: 'https://cdn.example/logo-g.png' }, {
+      name: 'Pepa', orderNumber: '7', classes: [{ title: 'Sábado 5 de Diciembre', place: 'Recoleta • Callao 420', time: '14:30–15:30', qty: 2 }], coupons: [],
+    });
+    expect(gatitos.html).toContain('src="https://cdn.example/logo-g.png"');
+    expect(gatitos.html).toContain('#f4cfc7');
+    expect(gatitos.html).toContain('instagram.com/yogaygatitos');
+    expect(gatitos.html).toContain('google.com/maps/search');
+    expect(gatitos.html).not.toContain('yogaypatitas');
+    const patitas = renderMail({ key: 'perritos', name: 'Yoga y Patitas', url: '' }, { name: '', orderNumber: '8', classes: [], coupons: [{ code: 'GIFTX', value: 29500, label: 'Gift Card Navideña', endDate: '2027-11-19' }] });
+    expect(patitas.html).toContain('#f3e7d9');
+    expect(patitas.html).not.toContain('<img'); // sin logo no queda una imagen rota
+  });
+
   it('gift card: código, valor, vencimiento y cómo usarlo', () => {
     const mail = renderMail({ name: 'Yoga y Gatitos', url: 'https://yogaygatitos.mitiendanube.com' }, {
       name: '<b>Pepa</b>', orderNumber: '9', classes: [],

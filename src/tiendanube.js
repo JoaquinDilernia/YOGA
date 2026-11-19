@@ -18,12 +18,14 @@ export async function tnGetAll(store, resource, fields, fetchFn = fetch) {
 }
 
 export async function tnGetStore(store, fetchFn = fetch) {
-  const res = await fetchFn(`https://api.tiendanube.com/v1/${store.id}/store?fields=url_with_protocol`, {
+  const res = await fetchFn(`https://api.tiendanube.com/v1/${store.id}/store?fields=url_with_protocol,logo`, {
     headers: { Authentication: `bearer ${store.token}`, 'User-Agent': UA },
   });
   if (!res.ok) return { url: '' };
   const json = await res.json();
-  return { url: json.url_with_protocol || '' };
+  // El logo viene sin protocolo (//d1a9...cloudfront.net/...)
+  const logo = json.logo ? (json.logo.startsWith('//') ? `https:${json.logo}` : json.logo) : '';
+  return { url: json.url_with_protocol || '', logo };
 }
 
 const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
