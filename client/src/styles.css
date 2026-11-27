@@ -447,8 +447,8 @@ tr.inactive-ad td { color: var(--c-text-3); }
 .media-actions label.btn { cursor: pointer; }
 .media-actions label.btn.disabled { opacity: 0.5; pointer-events: none; }
 .warn-text { color: var(--c-warn); font-size: var(--fs-xs); }
-.publish-row, .promote-form { display: grid; gap: var(--sp-2); margin-top: 6px; }
-.publish-row .decision-actions, .promote-form .decision-actions { margin-top: 0; }
+.publish-row { display: grid; gap: var(--sp-2); margin-top: 6px; }
+.publish-row .decision-actions { margin-top: 0; }
 .ig-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--sp-3); }
 .ig-post { overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
 .ig-thumb { position: relative; display: grid; place-items: center; aspect-ratio: 1; background: var(--c-surface-2); }

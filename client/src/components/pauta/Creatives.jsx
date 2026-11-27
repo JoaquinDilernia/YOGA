@@ -60,23 +60,6 @@ export function LinkField({ value, onChange, options }) {
   );
 }
 
-export function AdsetSelect({ adsets, value, onChange }) {
-  return (
-    <label className="field">
-      <span>Conjunto</span>
-      <select value={value} onChange={(e) => onChange(e.target.value)}>
-        <option value="">Elegí el conjunto…</option>
-        {adsets.map((a) => (
-          <option key={a.id} value={a.id}>
-            {a.name}
-            {a.status !== 'ACTIVE' ? ' (pausado)' : ''}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
-
 const sizeLabel = (bytes) => (bytes >= MB ? `${(bytes / MB).toFixed(1)} MB` : `${Math.round(bytes / 1024)} KB`);
 
 // Las piezas no se publican a mano: el agente decide en qué conjunto o campaña va cada una y lo deja para aprobar

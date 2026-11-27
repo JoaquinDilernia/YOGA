@@ -74,7 +74,7 @@ export const pautaApi = (token, store) => ({
   report: (since, until, refresh = false) =>
     authGet(pautaUrl(store, `/report?since=${since}&until=${until}${refresh ? '&refresh=1' : ''}`), token),
   saveSettings: (patch) => authRequest('PUT', pautaUrl(store, '/settings'), token, patch),
-  startRun: () => authRequest('POST', pautaUrl(store, '/runs'), token),
+  startRun: (body) => authRequest('POST', pautaUrl(store, '/runs'), token, body),
   runs: () => authGet(pautaUrl(store, '/runs'), token),
   decisions: () => authGet(pautaUrl(store, '/decisions'), token),
   approve: (id) => authRequest('POST', pautaUrl(store, `/decisions/${id}/approve`), token),
@@ -138,5 +138,4 @@ export const creativesApi = (token, store) => ({
   removeMedia: (id, slot) => authRequest('DELETE', pautaUrl(store, `/creatives/${id}/media/${slot}`), token),
   publish: (id, adset) => authRequest('POST', pautaUrl(store, `/creatives/${id}/publish`), token, adset),
   igPosts: () => authGet(pautaUrl(store, '/ig-posts'), token),
-  promote: (id, body) => authRequest('POST', pautaUrl(store, `/ig-posts/${id}/promote`), token, body),
 });

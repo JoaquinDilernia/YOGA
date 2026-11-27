@@ -277,9 +277,12 @@ export default function PautaView({ token, store, onError }) {
       <IgPosts
         token={token}
         store={store}
-        shop={shop}
-        adsets={snapshot?.adsets ?? []}
         ready={connected && Boolean(settings.meta_ig_user_id)}
+        agentReady={configured.agent && connected}
+        running={running}
+        pending={data.pending}
+        onAsk={(id) => !running && busy !== 'run' && act('run', () => api.startRun({ ig_media_id: id }))}
+        onGoToPending={() => document.getElementById('para-aprobar')?.scrollIntoView({ behavior: 'smooth' })}
         onError={onError}
         key={`ig-${store}`}
       />

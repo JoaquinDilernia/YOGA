@@ -321,12 +321,15 @@ export async function buildContext({ meta, repo, store, settings, shop }) {
 // getShop(storeKey) devuelve el contexto de Tienda Nube (fechas, lugares, ventas)
 // Sin Meta conectado igual corre: analiza la tienda (fechas flojas, ventas) y pide piezas o pregunta
 export function createAgentRunner({ anthropic, repo, metaFor, getShop, stores, media, model = DEFAULT_MODEL }) {
-  async function process(store, runRow, settings, meta) {
+  async function process(store, runRow, settings, meta, { igMediaId } = {}) {
     try {
       const dispatch = createDispatcher({ meta, repo, store: store.key, execute: createExecutor({ meta, repo, store: store.key, settings, media }) });
       const shop = await getShop(store.key);
       const context = await buildContext({ meta, repo, store: store.key, settings, shop });
-      const messages = [{ role: 'user', content: `Análisis ${runRow.kind === 'daily' ? 'diario' : 'pedido desde el panel'} de ${store.name}. Datos actuales:\n\n${context}` }];
+      const ask = igMediaId
+        ? ` El equipo pidió promocionar el post de Instagram ${igMediaId} (está en igPosts): elegí vos el conjunto donde mejor le va (uno donde no esté en promotedIn) y el link, y proponelo con promote_ig_post. Si ningún conjunto le calza, explicá por qué en el informe.`
+        : '';
+      const messages = [{ role: 'user', content: `Análisis ${runRow.kind === 'daily' ? 'diario' : 'pedido desde el panel'} de ${store.name}.${ask} Datos actuales:\n\n${context}` }];
       let report = '';
       for (let turn = 0; turn < MAX_TURNS; turn++) {
         const stream = anthropic.beta.messages.stream({
@@ -362,7 +365,8 @@ export function createAgentRunner({ anthropic, repo, metaFor, getShop, stores, m
 
   // Arranca una corrida y devuelve la fila enseguida; done se resuelve cuando termina
   // (el análisis tarda minutos: el panel muestra "analizando" y consulta de nuevo).
-  return async function start(storeKey, kind, userName) {
+  // focus.igMediaId: el equipo pidió promocionar ese post y el agente elige dónde
+  return async function start(storeKey, kind, userName, focus = {}) {
     const store = stores.find((s) => s.key === storeKey);
     const settings = await repo.getSettings(storeKey);
     const meta = metaFor(settings);
@@ -373,6 +377,6 @@ export function createAgentRunner({ anthropic, repo, metaFor, getShop, stores, m
     }
     if (await repo.runningRun(storeKey)) throw conflict('Ya hay un análisis corriendo. Esperá unos minutos.');
     const run = await repo.startRun(storeKey, kind, userName);
-    return { run, done: process(store, run, settings, meta) };
+    return { run, done: process(store, run, settings, meta, focus) };
   };
 }

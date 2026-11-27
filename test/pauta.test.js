@@ -517,20 +517,37 @@ describe('piezas', () => {
 });
 
 describe('promocionar posts de Instagram', () => {
-  it('crea el anuncio con el post original y no lo duplica en el mismo conjunto', async () => {
-    const { as, calls } = await setup();
+  it('el equipo elige el post y el agente decide el conjunto: queda para aprobar', async () => {
+    const input = { ig_media_id: '1789', adset_id: '77', adset_name: 'VENTAS', permalink: 'https://ig/p/1', link: 'https://tienda/sabado', title: 'Promocionar el reel', reason: 'Tuvo 300 likes', expected_impact: 'Más ventas' };
+    const script = [
+      { stop_reason: 'tool_use', content: [toolUse('t1', 'promote_ig_post', input)] },
+      { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Listo.' }] },
+    ];
+    const { as, pauta, calls, anthropic } = await setup({ script });
     await as('marcos').put('/api/pauta/perritos/settings', { meta_ad_account_id: '123', meta_page_id: '900' });
     expect((await as('marcos').get('/api/pauta/perritos/ig-posts')).status).toBe(503);
     await as('marcos').put('/api/pauta/perritos/settings', { meta_ig_user_id: '800' });
     expect((await as('marcos').get('/api/pauta/perritos/ig-posts')).body.posts).toEqual([]);
+    // Ya no se promociona a mano eligiendo el conjunto
+    expect((await as('marcos').post('/api/pauta/perritos/ig-posts/1789/promote', { adset_id: '77' })).status).toBe(404);
+    expect((await as('marcos').post('/api/pauta/perritos/runs', { ig_media_id: 'x' })).status).toBe(400);
 
-    const body = { adset_id: '77', adset_name: 'VENTAS', link: 'https://tienda/sabado', cta: 'SHOP_NOW' };
-    const ok = await as('marcos').post('/api/pauta/perritos/ig-posts/1789/promote', body);
-    expect(ok.status).toBe(200);
+    await (await pauta.startRun('perritos', 'manual', 'Marcos', { igMediaId: '1789' })).done;
+    expect(anthropic.received[0].messages[0].content).toContain('pidió promocionar el post de Instagram 1789');
+    expect(calls.filter((c) => c.op === 'createCreative')).toHaveLength(0);
+
+    const pending = (await as('marcos').get('/api/pauta/perritos/overview')).body.pending;
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({ tool: 'promote_ig_post', input: { ig_media_id: '1789', adset_id: '77' } });
+    const approved = await as('marcos').post(`/api/pauta/perritos/decisions/${pending[0].id}/approve`);
+    expect(approved.body.decision.status).toBe('executed');
     const spec = calls.find((c) => c.op === 'createCreative').args[0];
-    expect(spec).toMatchObject({ source_instagram_media_id: '1789', instagram_user_id: '800', call_to_action: { type: 'SHOP_NOW', value: { link: 'https://tienda/sabado' } } });
-    expect((await as('marcos').post('/api/pauta/perritos/ig-posts/1789/promote', body)).status).toBe(409);
-    expect((await as('marcos').post('/api/pauta/perritos/ig-posts/1789/promote', { ...body, link: 'ftp://x' })).status).toBe(400);
+    expect(spec).toMatchObject({ source_instagram_media_id: '1789', instagram_user_id: '800', call_to_action: { value: { link: 'https://tienda/sabado' } } });
+    // Una segunda propuesta del mismo post en el mismo conjunto no crea otro anuncio
+    const again = await pauta.repo.addDecision('perritos', { tool: 'promote_ig_post', status: 'pending', title: 't', input });
+    const dup = await as('marcos').post(`/api/pauta/perritos/decisions/${again.id}/approve`);
+    expect(dup.body.decision?.status).not.toBe('executed');
+    expect(calls.filter((c) => c.op === 'createAd')).toHaveLength(1);
   });
 });
 

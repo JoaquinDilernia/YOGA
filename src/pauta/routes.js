@@ -194,7 +194,10 @@ export function createPautaRouter({ repo, stores, canAccess, metaFor, getShop, g
 
   r.post('/runs', wrap(async (req, res) => {
     if (!startRun) throw unavailable('Falta la clave de Claude (ANTHROPIC_API_KEY) en el servidor.');
-    const { run, done } = await startRun(req.store.key, 'manual', req.user.name);
+    // ig_media_id: el equipo quiere promocionar ese post de Instagram y el agente elige conjunto y link
+    const igMediaId = req.body?.ig_media_id == null ? null : String(req.body.ig_media_id);
+    if (igMediaId && !META_ID.test(igMediaId)) throw badRequest('Id de post inválido');
+    const { run, done } = await startRun(req.store.key, 'manual', req.user.name, igMediaId ? { igMediaId } : {});
     done.finally(() => invalidate(req.store.key));
     res.status(202).json({ run });
   }));
@@ -345,32 +348,11 @@ export function createPautaRouter({ repo, stores, canAccess, metaFor, getShop, g
     res.status(202).json({ creative: await creativeOut(store, id) });
   }));
 
-  // ---------- Instagram: promocionar un post o reel ya publicado ----------
+  // ---------- Instagram: posts y reels ya publicados (promocionar uno lo propone el agente: POST /runs con ig_media_id) ----------
   r.get('/ig-posts', wrap(async (req, res) => {
     const { settings, meta } = await metaOf(req.store.key);
     if (!settings.meta_ig_user_id) throw unavailable('Falta cargar la cuenta de Instagram en Ajustes.');
     res.json({ posts: await loadIgPosts({ meta, repo, store: req.store.key, igUserId: settings.meta_ig_user_id }) });
-  }));
-
-  r.post('/ig-posts/:id/promote', wrap(async (req, res) => {
-    const store = req.store.key;
-    const mediaId = String(req.params.id);
-    if (!META_ID.test(mediaId)) throw badRequest('Id de post inválido');
-    const body = req.body ?? {};
-    const adsetId = String(body.adset_id ?? '');
-    if (!META_ID.test(adsetId)) throw badRequest('Elegí el conjunto donde promocionarlo');
-    const input = {
-      ig_media_id: mediaId, adset_id: adsetId, adset_name: text(body.adset_name ?? '', 200, 'Conjunto'),
-      permalink: text(body.permalink ?? '', 500, 'Link del post'), link: url(body.link), cta: cta(body.cta),
-    };
-    const { settings, meta } = await metaOf(store);
-    const result = await createExecutor({ meta, repo, store, settings, media })('promote_ig_post', input, { userName: req.user.name });
-    await repo.addDecision(store, {
-      tool: 'promote_ig_post', input, status: 'executed', result, decidedBy: req.user.name,
-      title: `Promocionar post de Instagram en ${input.adset_name || adsetId}`, reason: 'Hecho a mano desde el panel.',
-    });
-    invalidate(store);
-    res.json({ result });
   }));
 
   r.get('/learnings', wrap(async (req, res) => res.json({ learnings: await repo.listLearnings(req.store.key) })));
