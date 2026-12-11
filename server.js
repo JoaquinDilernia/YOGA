@@ -12,6 +12,7 @@ import { pautaErrorHandler } from './src/pauta/routes.js';
 import { createEntradas, entradasErrorHandler } from './src/entradas/index.js';
 import { createMailer } from './src/entradas/mailer.js';
 import { readSsoToken } from './src/sso.js';
+import { unpublishPastClasses } from './src/vencidas.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3000;
@@ -90,6 +91,14 @@ function tooManyAttempts(ip) {
 // ---------- Tienda Nube ----------
 const getStoreData = createStoreData();
 const getTurnos = async (store, fresh) => (await getStoreData(store, fresh)).turnos;
+
+// Clases vencidas: cuando empieza el último horario de una fecha, se despublica en Tienda Nube
+// para que nadie compre una clase que ya pasó. VENCIDAS_OFF=1 lo apaga.
+if (process.env.VENCIDAS_OFF !== '1' && STORES.length) {
+  const runVencidas = () => unpublishPastClasses({ stores: STORES });
+  cron.schedule('*/15 * * * *', runVencidas, { timezone: 'America/Argentina/Buenos_Aires' });
+  setTimeout(runVencidas, 30_000);
+}
 
 // ---------- Pauta (opcional: sin DATABASE_URL el panel muestra solo turnos) ----------
 let pauta = null;
