@@ -21,8 +21,9 @@ const order = (id, products, extra = {}) => ({
 const CLASS = 'Sábado 7 de Noviembre • Palermo • Mario Bravo 1029';
 
 // Tienda Nube falsa: órdenes por tienda y registro de lo que se le pide
-function fakeTn(ordersByStore, calls, { failDeliver = false, failCoupon = null } = {}) {
+function fakeTn(ordersByStore, calls, { failDeliver = false, failCoupon = null, catalog = null } = {}) {
   return (store) => ({
+    ...(catalog ? { giftCatalog: async () => catalog } : {}),
     paidOrdersSince: async (since) => {
       calls.push({ store: store.key, op: 'list', since });
       return ordersByStore[store.key] || [];
@@ -48,7 +49,7 @@ describe('qué trae cada orden', () => {
     ]);
     expect(classifyOrder(o)).toEqual({
       classes: [{ title: 'Sábado 7 de Noviembre', place: 'Palermo • Mario Bravo 1029', date: '2026-11-07', time: '10:30–11:30', qty: 2 }],
-      gifts: [{ name: 'Gift Card Cumpleaños', qty: 1, unitValue: 34900 }],
+      gifts: [{ name: 'Gift Card Cumpleaños', qty: 1, entries: 1, unitValue: 34900 }],
       others: [{ name: 'Festejá tu Cumple', qty: 1 }],
     });
   });
@@ -158,6 +159,24 @@ describe('envío automático', () => {
     expect(sent[0].text).toContain(coupons[0].code);
     expect(sent[0].text).toContain(coupons[1].code);
     expect(calls.some((c) => c.op === 'deliver')).toBe(true);
+  });
+
+  it('gift card en promo o "para 2": el código vale las entradas a precio de lista y solo sirve para clases', async () => {
+    const e = setup({ perritos: [order(12, [line('Gift Card Navideña', { price: '29500.00' }), line('Gift Card Navideña para 2', { price: '48500.00' })], { subtotal: '78000.00', total: '78000.00' })] },
+      { catalog: { entryPrice: 34900, classCategories: [41046748] } });
+    await e.runOnce();
+    const coupons = calls.filter((c) => c.op === 'coupon').map((c) => c.coupon);
+    expect(coupons.map((c) => c.value)).toEqual(['34900.00', '69800.00']);
+    expect(coupons[0].categories).toEqual([41046748]);
+    expect(sent[0].text).toMatch(/vale 2 entradas · \$\s69\.800/);
+  });
+
+  it('si no puede leer el precio de la entrada, el código vale lo pagado (como antes) y sin restricción', async () => {
+    const e = setup({ perritos: [order(13, [line('Gift Card Navideña', { price: '29500.00' })], { subtotal: '29500.00', total: '29500.00' })] });
+    await e.runOnce();
+    const [c] = calls.filter((x) => x.op === 'coupon').map((x) => x.coupon);
+    expect(c.value).toBe('29500.00');
+    expect(c.categories).toBeUndefined();
   });
 
   it('no toca órdenes que ya marcaron a mano ni las que no traen clases ni gift cards', async () => {

@@ -36,11 +36,14 @@ ${c.place ? `<tr>${cell('Lugar', c.place, mapsUrl(c.place))}</tr>` : ''}</table>
 </td></tr></table>`;
 }
 
+// Lo que vale el código: en entradas si lo sabemos ("vale 2 entradas · $ 69.800"), si no en plata
+const worth = (c) => (c.entries ? `vale ${c.entries} ${c.entries === 1 ? 'entrada' : 'entradas'} · ${money(c.value)}` : money(c.value));
+
 // Gift card: el código grande, separado del resto, listo para copiar o reenviar
 function couponBlock(c, th) {
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 16px;background:${th.bg};border-radius:16px">
 <tr><td align="center" style="padding:22px 18px">
-<div style="font-size:13px;color:${th.ink};margin:0 0 4px">🎁 ${esc(c.label)} · ${esc(money(c.value))}</div>
+<div style="font-size:13px;color:${th.ink};margin:0 0 4px">🎁 ${esc(c.label)} · ${esc(worth(c))}</div>
 <div style="display:inline-block;margin:8px 0;padding:12px 22px;background:#ffffff;border:2px dashed ${th.ink};border-radius:12px;font-family:Consolas,Menlo,'Courier New',monospace;font-size:26px;letter-spacing:4px;font-weight:bold;color:${th.ink}">${esc(c.code)}</div>
 <div style="font-size:12px;color:${th.ink};opacity:.75;margin-top:4px">Válido hasta el ${esc(longDate(c.endDate))} · un solo uso</div>
 </td></tr></table>`;
@@ -90,7 +93,7 @@ export function renderMail(store, entry, { hidePlace = false } = {}) {
       `¡Listo! Llega la entrada por mail${th.animal ? ` y nos vemos con los ${th.animal}` : ''}.`,
     ], th));
     text.push(`${one ? 'Código de tu gift card' : 'Códigos de tus gift cards'} para regalar:`, '');
-    for (const c of entry.coupons) text.push(`- ${c.code} · ${c.label} · ${money(c.value)} · válido hasta el ${longDate(c.endDate)}, un solo uso`);
+    for (const c of entry.coupons) text.push(`- ${c.code} · ${c.label} · ${worth(c)} · válido hasta el ${longDate(c.endDate)}, un solo uso`);
     text.push('', 'Cómo se usa:', `1. Entrar a ${shopUrl || 'la tienda'} y elegir fecha y horario.`, '2. En el carrito, cargar el código en "Cupón de descuento".', '');
   }
 

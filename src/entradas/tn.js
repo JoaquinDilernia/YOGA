@@ -43,6 +43,21 @@ export function createTnClient(store, fetchFn = fetch) {
     },
     getOrder: (id) => call('GET', `/orders/${id}`),
     createCoupon: (coupon) => call('POST', '/coupons', coupon),
+    // Precio de lista de una entrada (el mayor entre las clases publicadas, sin promo) y las categorías de clases
+    async giftCatalog() {
+      const products = (await call('GET', '/products?published=true&per_page=200&fields=id,name,categories,variants')) || [];
+      const nameOf = (p) => p.name?.es || Object.values(p.name || {})[0] || '';
+      const isGift = (p) => /gift/i.test(nameOf(p));
+      const classes = products.filter((p) => !isGift(p) && /\d{1,2}\s+de\s+\p{L}+/iu.test(nameOf(p)));
+      const entryPrice = Math.max(0, ...classes.flatMap((p) => (p.variants || []).map((v) => Number(v.price) || 0)));
+      const giftCats = new Set(products.filter(isGift).flatMap((p) => (p.categories || []).map((c) => c.id)));
+      const catsOf = (p) => (p.categories || []).map((c) => c.id).filter((id) => !giftCats.has(id));
+      // Todas las categorías menos las de gift cards (así una clase nueva en otra categoría también entra).
+      // Si alguna clase no tiene categoría propia, restringir la dejaría afuera: mejor no restringir
+      const allCats = ((await call('GET', '/categories?per_page=200&fields=id')) || []).map((c) => c.id);
+      const classCategories = classes.every((p) => catsOf(p).length) ? allCats.filter((id) => !giftCats.has(id)) : [];
+      return { entryPrice, classCategories };
+    },
     // "Enviado digitalmente" en el admin = la orden de despacho en DELIVERED. Sin tracking_info no se avisa al cliente.
     async markDelivered(orderId) {
       const fos = await call('GET', `/orders/${orderId}/fulfillment-orders`);

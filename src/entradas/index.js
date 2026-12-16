@@ -14,6 +14,8 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // sin 0/O ni 1/I, que se confunden al tipearlo
 
 const isGift = (name) => /gift/i.test(name);
+// "Gift Card Navideña para 2" = 2 entradas; el resto, 1
+export const giftEntries = (name) => Number(name.match(/para\s*(\d+)/i)?.[1]) || 1;
 
 // Separa lo que trae la orden: clases (productos con fecha), gift cards y lo demás (festejos de cumple, etc.)
 export function classifyOrder(order) {
@@ -27,7 +29,7 @@ export function classifyOrder(order) {
     const name = item.name_without_variants || item.name || '';
     const qty = Number(item.quantity) || 1;
     if (isGift(name)) {
-      gifts.push({ name, qty, unitValue: Math.round(Number(item.price) * factor) });
+      gifts.push({ name, qty, entries: giftEntries(name), unitValue: Math.round(Number(item.price) * factor) });
       continue;
     }
     const parsed = parseProductName(name, order.created_at);
@@ -42,10 +44,28 @@ export function couponCode(randomBytes = crypto.randomBytes) {
   return `GIFT${[...bytes].map((b) => CODE_CHARS[b % CODE_CHARS.length]).join('')}`;
 }
 
-// Un cupón por cada gift card comprada (2 gift cards = 2 códigos, se pueden regalar por separado)
-function makeCoupons(gifts, now, validityDays) {
+// Un cupón por cada gift card comprada (2 gift cards = 2 códigos, se pueden regalar por separado).
+// 2026-12-16: la gift card vale ENTRADAS, no plata: el código cubre entradas × precio de lista de la entrada,
+// aunque se haya comprado en promo (antes valía lo pagado y a quien la compró a $29.500 le faltaban $5.400).
+// Sin precio de la entrada (no se pudo leer la tienda) queda lo pagado, como antes.
+export function makeCoupons(gifts, now, validityDays, entryPrice = 0) {
   const endDate = new Date(now.getTime() + validityDays * 864e5).toISOString().slice(0, 10);
-  return gifts.flatMap((g) => Array.from({ length: g.qty }, () => ({ code: couponCode(), value: g.unitValue, label: g.name, endDate, created: false })));
+  return gifts.flatMap((g) => {
+    const entries = g.entries || giftEntries(g.name);
+    const value = entryPrice > 0 ? entries * entryPrice : g.unitValue;
+    return Array.from({ length: g.qty }, () => ({ code: couponCode(), value, ...(entryPrice > 0 ? { entries } : {}), label: g.name, endDate, created: false }));
+  });
+}
+
+// Precio de lista de la entrada y categorías de clases, leídos de la tienda al crear los cupones
+async function giftCatalog(tn, log) {
+  if (!tn.giftCatalog) return {};
+  try {
+    return await tn.giftCatalog();
+  } catch (err) {
+    log.error('[entradas] no se pudo leer el precio de la entrada:', err.message);
+    return {};
+  }
 }
 
 const alreadyDelivered = (order) => Boolean(order.fulfillments?.length) && order.fulfillments.every((f) => f.status === 'DELIVERED');
@@ -101,13 +121,17 @@ export function createEntradas({ db, stores, mailerFor, since, giftValidityDays 
         const to = email || row.email;
         if (!to) throw new Error('La orden no tiene mail');
 
-        if (row.gifts.length && !row.coupons.length) row = await update(row.id, { coupons: makeCoupons(row.gifts, now(), giftValidityDays) });
+        const needCoupons = (row.gifts.length && !row.coupons.length) || row.coupons.some((x) => !x.created);
+        const catalog = needCoupons ? await giftCatalog(tn, log) : {};
+        if (row.gifts.length && !row.coupons.length) row = await update(row.id, { coupons: makeCoupons(row.gifts, now(), giftValidityDays, catalog.entryPrice) });
         for (const c of row.coupons.filter((x) => !x.created)) {
           try {
             await tn.createCoupon({
-              code: c.code, type: 'absolute', value: c.value.toFixed(2), max_uses: 1,
+              code: c.code, type: 'absolute', value: Number(c.value).toFixed(2), max_uses: 1,
               start_date: now().toISOString().slice(0, 10), end_date: c.endDate,
               combines_with_other_discounts: false, includes_shipping: false,
+              // Solo para clases: que no se use para comprar otra gift card
+              ...(catalog.classCategories?.length ? { categories: catalog.classCategories } : {}),
             });
           } catch (err) {
             // Si ya existe es porque lo creamos en un intento anterior que se cortó antes de guardarlo
