@@ -456,6 +456,22 @@ describe('piezas', () => {
     expect(ctx).toContain(`"creativeIds":["${id}"]`);
   });
 
+  it('DOGA: la pieza que lleva a Wisboo no la ve el agente y al publicarla con launch prende conjunto y campaña', async () => {
+    const { as, pauta, calls } = await setup();
+    await as('marcos').put('/api/pauta/perritos/settings', { meta_ad_account_id: '123', meta_page_id: '900' });
+    const id = (await as('marcos').post(base, { ...newCreative, name: 'Pack DOGA', link: 'https://yogaypatitas.wisboo.com/catalog', cta: 'SHOP_NOW' })).body.creative.id;
+    await as('marcos').upload(`${base}/${id}/media/feed`, PNG, 'image/png');
+    const { buildContext } = await import('../src/pauta/agent.js');
+    const ctx = await buildContext({ meta: null, repo: pauta.repo, store: 'perritos', settings: {}, shop: {} });
+    expect(ctx).not.toContain('Pack DOGA');
+
+    expect((await as('marcos').post(`${base}/${id}/publish`, { adset_id: '88', launch: true })).status).toBe(400);
+    expect((await as('marcos').post(`${base}/${id}/publish`, { adset_id: '88', adset_name: 'TechDi_DOGA_INTERESES', campaign_id: '66', launch: true })).status).toBe(202);
+    const creative = await waitPublished(as, base);
+    expect(creative).toMatchObject({ status: 'used', meta_adset_id: '88' });
+    expect(calls.filter((c) => c.op === 'setStatus').map((c) => c.args)).toEqual([['88', 'ACTIVE'], ['66', 'ACTIVE']]);
+  });
+
   async function readyPiece(as, name) {
     const id = (await as('marcos').post(base, { ...newCreative, name })).body.creative.id;
     await as('marcos').upload(`${base}/${id}/media/feed`, PNG, 'image/png');

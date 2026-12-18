@@ -332,6 +332,10 @@ export function createPautaRouter({ repo, stores, canAccess, metaFor, getShop, g
     const adsetId = String(req.body?.adset_id ?? '');
     if (!META_ID.test(adsetId)) throw badRequest('Elegí el conjunto donde publicarla');
     const adsetName = text(req.body?.adset_name ?? '', 200, 'Conjunto');
+    // launch: además prende el conjunto y la campaña si estaban pausados (DOGA: publicar = salir al aire)
+    const launch = req.body?.launch === true;
+    const campaignId = launch ? String(req.body?.campaign_id ?? '') : '';
+    if (launch && !META_ID.test(campaignId)) throw badRequest('Falta la campaña a prender');
     const { settings, meta } = await metaOf(store);
     const files = await repo.getMedia(id);
     if (!files.some((f) => f.slot === 'feed')) throw badRequest('La pieza no tiene archivo de feed.');
@@ -339,6 +343,12 @@ export function createPautaRouter({ repo, stores, canAccess, metaFor, getShop, g
     const input = { creative_id: id, creative_name: creative.name, adset_id: adsetId, adset_name: adsetName };
     const title = `Publicar la pieza ${creative.name} en ${adsetName || adsetId}`;
     createExecutor({ meta, repo, store, settings, media })('create_ad', input, { claimed: true })
+      .then(async (result) => {
+        if (!launch) return result;
+        await meta.setStatus(adsetId, 'ACTIVE');
+        await meta.setStatus(campaignId, 'ACTIVE');
+        return { ...result, launched: { adset_id: adsetId, campaign_id: campaignId } };
+      })
       .then(
         (result) => repo.addDecision(store, { tool: 'create_ad', input, status: 'executed', result, decidedBy: req.user.name, title, reason: 'Publicada a mano desde el panel.' }),
         (err) => repo.addDecision(store, { tool: 'create_ad', input, status: 'failed', error: String(err.message || err), decidedBy: req.user.name, title, reason: 'Publicada a mano desde el panel.' }),

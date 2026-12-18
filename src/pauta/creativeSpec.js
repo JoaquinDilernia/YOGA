@@ -16,6 +16,9 @@ const NO_AI_ENHANCEMENTS = {
 export const CTA_TYPES = ['BUY_TICKETS', 'SHOP_NOW', 'LEARN_MORE'];
 export const DEFAULT_CTA = 'BUY_TICKETS';
 
+// DOGA: ebooks y curso en Wisboo. Esas piezas las publica el equipo directo en la campaña DOGA, el agente no las ubica
+export const isDogaLink = (link) => /(^|\.)wisboo\.com$/i.test((() => { try { return new URL(link).hostname; } catch { return ''; } })());
+
 // UTMs en cada clic: la tienda guarda la URL de llegada y así se puede saber qué campaña y anuncio trajo cada venta
 export const URL_TAGS = 'utm_source=meta&utm_medium=paid&utm_campaign={{campaign.name}}&utm_content={{ad.name}}';
 

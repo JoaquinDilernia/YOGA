@@ -1,7 +1,7 @@
 import { TOOL_DEFINITIONS, OFFLINE_TOOL_DEFINITIONS, READ_ONLY_TOOLS, META_ACTIONS } from './tools.js';
 import { buildSystemPrompt } from './systemPrompt.js';
 import { buildSnapshot } from './snapshot.js';
-import { agencyName, buildAdName, buildCopyCreativeSpec, buildIgPostCreativeSpec, buildLinkCreativeSpec } from './creativeSpec.js';
+import { agencyName, isDogaLink, buildAdName, buildCopyCreativeSpec, buildIgPostCreativeSpec, buildLinkCreativeSpec } from './creativeSpec.js';
 import { artDate } from './metrics.js';
 import { conflict } from '../errors.js';
 
@@ -264,7 +264,7 @@ export const creativeIdsOf = (d) => {
 
 // Piezas subidas al panel que todavía no se publicaron: el agente decide dónde va cada una
 async function unusedCreativesForContext({ repo, store }) {
-  const creatives = await repo.listCreatives(store, { status: 'unused' });
+  const creatives = (await repo.listCreatives(store, { status: 'unused' })).filter((c) => !isDogaLink(c.link));
   return creatives.map((c) => ({
     id: c.id, name: c.name, copy: c.copy, headline: c.headline, notes: c.notes, link: c.link, cta: c.cta,
     feed: c.feed?.kind ?? null, story: c.story?.kind ?? null, ready: Boolean(c.feed), created_at: c.created_at,
